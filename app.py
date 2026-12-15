@@ -228,24 +228,27 @@ def canonical_carrier(brand: str | None) -> str | None:
 
 def gateway_auth() -> tuple[dict[str, str], tuple[str, str] | None]:
     headers: dict[str, str] = {"Accept": "application/json"}
-    if SMSGATE_ACCESS_TOKEN:
-        headers["Authorization"] = f"Bearer {SMSGATE_ACCESS_TOKEN}"
+    token = smsgate_access_token()
+    if token:
+        headers["Authorization"] = f"Bearer {token}"
         return headers, None
-    if SMSGATE_USERNAME and SMSGATE_PASSWORD:
+    user, password = smsgate_username(), smsgate_password()
+    if user and password:
         import base64
-        basic = base64.b64encode(f"{SMSGATE_USERNAME}:{SMSGATE_PASSWORD}".encode()).decode()
+        basic = base64.b64encode(f"{user}:{password}".encode()).decode()
         headers["Authorization"] = f"Basic {basic}"
         return headers, None
-    raise HTTPException(503, "Add SMSGATE_USERNAME and SMSGATE_PASSWORD (or an access token) to .env.")
+    raise HTTPException(503, "Set the SMS-Gate username and password (or an access token) in the dashboard settings or .env.")
 
 
 def gateway_request(method: str, path: str, **kwargs: Any) -> requests.Response:
-    if not SMSGATE_ROOT:
-        raise HTTPException(503, "SMSGATE_BASE_URL is missing in .env.")
+    root = smsgate_root()
+    if not root:
+        raise HTTPException(503, "Set the SMS-Gate base URL in the dashboard settings (required for local/private mode).")
     headers, _ = gateway_auth()
     headers.update(kwargs.pop("headers", {}) or {})
     try:
-        return requests.request(method, f"{SMSGATE_ROOT}/{path.lstrip('/')}",
+        return requests.request(method, f"{root}/{path.lstrip('/')}",
                                 headers=headers, timeout=25, **kwargs)
     except requests.RequestException as exc:
         raise HTTPException(502, f"Could not reach SMSGate: {exc}") from exc
@@ -327,6 +330,11 @@ class WhatsAppInbound(BaseModel):
 
 
 class SettingsUpdate(BaseModel):
+    smsgate_mode: str | None = None
+    smsgate_base_url: str | None = None
+    smsgate_username: str | None = None
+    smsgate_password: str | None = None
+    smsgate_access_token: str | None = None
     supabase_url: str | None = None
     supabase_service_key: str | None = None
     whatsapp_sidecar_url: str | None = None
@@ -359,18 +367,18 @@ def dashboard(_: str = Depends(require_dashboard_auth)):
 
 @app.get("/health")
 def health():
-    return {"status": "ok", "mode": SMSGATE_MODE}
+    return {"status": "ok", "mode": smsgate_mode()}
 
 
 @app.get("/api/config")
 def get_config(_: str = Depends(require_dashboard_auth)):
     return {
-        "mode": SMSGATE_MODE,
-        "gateway_configured": bool(SMSGATE_ROOT and (SMSGATE_ACCESS_TOKEN or (SMSGATE_USERNAME and SMSGATE_PASSWORD))),
+        "mode": smsgate_mode(),
+        "gateway_configured": bool(smsgate_root() and (smsgate_access_token() or (smsgate_username() and smsgate_password()))),
         "public_webhook_configured": bool(SMSGATE_PUBLIC_WEBHOOK_URL.startswith("https://")),
         "webhook_signature_configured": bool(WEBHOOK_SIGNING_KEY),
         "daily_send_limit": DAILY_SEND_LIMIT,
-        "base_url": SMSGATE_ROOT,
+        "base_url": smsgate_root(),
     }
 
 
@@ -835,12 +843,17 @@ def refresh_inbox(request: Request, _: str = Depends(require_dashboard_auth)):
 # Settings store (editable from the dashboard; falls back to environment).
 # ===========================================================================
 SETTING_ENV = {
+    "smsgate_mode": "SMSGATE_MODE",
+    "smsgate_base_url": "SMSGATE_BASE_URL",
+    "smsgate_username": "SMSGATE_USERNAME",
+    "smsgate_password": "SMSGATE_PASSWORD",
+    "smsgate_access_token": "SMSGATE_ACCESS_TOKEN",
     "supabase_url": "SUPABASE_URL",
     "supabase_service_key": "SUPABASE_SERVICE_KEY",
     "whatsapp_sidecar_url": "WHATSAPP_SIDECAR_URL",
     "whatsapp_webhook_token": "WHATSAPP_WEBHOOK_TOKEN",
 }
-SECRET_SETTINGS = {"supabase_service_key", "whatsapp_webhook_token"}
+SECRET_SETTINGS = {"smsgate_password", "smsgate_access_token", "supabase_service_key", "whatsapp_webhook_token"}
 
 
 def get_setting(key: str, default: str | None = None) -> str | None:
@@ -859,6 +872,30 @@ def set_setting(key: str, value: str) -> None:
             "ON CONFLICT(key) DO UPDATE SET value=excluded.value",
             (key, value),
         )
+
+
+def smsgate_mode() -> str:
+    mode = (get_setting("smsgate_mode", "cloud") or "cloud").strip().lower()
+    return mode if mode in {"cloud", "local", "private"} else "cloud"
+
+
+def smsgate_root() -> str:
+    base = get_setting("smsgate_base_url")
+    if base:
+        return base.rstrip("/")
+    return DEFAULT_ROOTS.get(smsgate_mode(), "").rstrip("/")
+
+
+def smsgate_username() -> str:
+    return get_setting("smsgate_username", "") or ""
+
+
+def smsgate_password() -> str:
+    return get_setting("smsgate_password", "") or ""
+
+
+def smsgate_access_token() -> str:
+    return get_setting("smsgate_access_token", "") or ""
 
 
 def supabase_enabled() -> bool:
@@ -904,6 +941,12 @@ def get_settings(_: str = Depends(require_dashboard_auth)):
             return ""
         return "set" if key in SECRET_SETTINGS else val
     return {
+        "smsgate_mode": get_setting("smsgate_mode", "cloud"),
+        "smsgate_base_url": shown("smsgate_base_url"),
+        "smsgate_username": shown("smsgate_username"),
+        "smsgate_password": shown("smsgate_password"),
+        "smsgate_access_token": shown("smsgate_access_token"),
+        "gateway_configured": bool(smsgate_root() and (smsgate_access_token() or (smsgate_username() and smsgate_password()))),
         "supabase_url": shown("supabase_url"),
         "supabase_service_key": shown("supabase_service_key"),
         "whatsapp_sidecar_url": shown("whatsapp_sidecar_url"),

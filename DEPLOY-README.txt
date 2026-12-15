@@ -116,3 +116,18 @@ WhatsApp QR:
 
 Settings are stored in the app_settings table and override environment values,
 so no restart is needed. Secrets are write-only in the API (shown as "set").
+
+Gateway (SMS-Gate) connection in the dashboard
+==============================================
+
+The SMS-Gate connection is now set in the dashboard too (Integrations &
+settings -> SMS-Gate gateway), not only in .env:
+  - Mode: cloud (hosted API), local or private.
+  - Base URL: required for local / private (your own SMS-Gate server). Cloud
+    defaults to https://api.sms-gate.app/3rdparty/v1.
+  - Username + password, or an access token (token takes precedence).
+These override the SMSGATE_* environment values with no restart; password and
+access token are write-only (shown as "set"). "Test SMSGate" uses them live.
+
+Everything configurable from the local dashboard now: the SMS-Gate gateway, the
+Supabase connection, and the WhatsApp sidecar (URL + token) and its QR.

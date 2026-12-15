@@ -259,3 +259,40 @@ def test_supabase_insert_skipped_when_unconfigured(client, monkeypatch):
     monkeypatch.setattr(client.app_module.requests, "post", lambda *a, **k: called.append(a))
     client.app_module.supabase_insert("contacts", {"phone": "+919876543210"})
     assert called == []   # no Supabase configured -> no outbound call
+
+
+# --- Gateway (SMS-Gate) connection configured from the dashboard -------------
+
+def test_gateway_defaults_to_cloud(client):
+    m = client.app_module
+    assert m.smsgate_mode() == "cloud"
+    assert m.smsgate_root() == "https://api.sms-gate.app/3rdparty/v1"
+    cfg = client.get("/api/config", auth=AUTH).json()
+    assert cfg["mode"] == "cloud" and cfg["gateway_configured"] is False
+
+
+def test_gateway_credentials_from_settings(client):
+    client.post("/api/settings", auth=AUTH, json={
+        "smsgate_username": "gw-user", "smsgate_password": "gw-pass"})
+    cfg = client.get("/api/config", auth=AUTH).json()
+    assert cfg["gateway_configured"] is True
+    headers, _ = client.app_module.gateway_auth()
+    assert headers["Authorization"].startswith("Basic ")
+    # Password is a secret: never echoed back by the settings API.
+    s = client.get("/api/settings", auth=AUTH).json()
+    assert s["smsgate_username"] == "gw-user" and s["smsgate_password"] == "set"
+
+
+def test_gateway_local_mode_uses_base_url(client):
+    client.post("/api/settings", auth=AUTH, json={
+        "smsgate_mode": "local", "smsgate_base_url": "http://127.0.0.1:8080/3rdparty/v1/"})
+    m = client.app_module
+    assert m.smsgate_mode() == "local"
+    assert m.smsgate_root() == "http://127.0.0.1:8080/3rdparty/v1"  # trailing slash trimmed
+
+
+def test_gateway_access_token_takes_precedence(client):
+    client.post("/api/settings", auth=AUTH, json={
+        "smsgate_username": "u", "smsgate_password": "p", "smsgate_access_token": "tok-123"})
+    headers, _ = client.app_module.gateway_auth()
+    assert headers["Authorization"] == "Bearer tok-123"
